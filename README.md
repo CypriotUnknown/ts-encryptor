@@ -1,6 +1,6 @@
 # Encryptor
 
-A TypeScript utility for ECDH key exchange, AES-256-CBC encryption/decryption, and shared-secret computation between a **browser** and an **app** platform.
+A TypeScript utility for ECDH key exchange, AES-256-GCM encryption/decryption, and shared-secret computation between a **browser** and an **app** platform.
 
 ---
 
@@ -25,7 +25,8 @@ npm install @cypriotunknown/encryptor
 - Generate ECDH key pairs (`P-256` curve)
 - Import/export keys for both **browser (JWK)** and **app (SPKI/PKCS8)** platforms
 - Compute shared secrets via ECDH + SHA-256
-- AES-256-CBC symmetric encryption and decryption
+- AES-256-GCM symmetric encryption and decryption: a message changed on the way is refused
+- Optional `context` for `encryptContent` and `decryptContent` (e.g. `"POST /orders"`): decryption fails unless both sides use the same text, so a message can't be reused for something else
 - Random digit generation (e.g. OTP codes)
 - Works in **Node.js 18+**, **Bun**, and modern **browsers** (uses `crypto.subtle`)
 
@@ -163,10 +164,10 @@ console.log(decrypted);
 
 | Language | Package |
 |----------|---------|
-| Swift    | [`SwiftEncryptor`](https://github.com/CypriotUnknown/swift-encryptor) — iOS 15+ / macOS 12+ / tvOS 15+ / watchOS 8+, built on CryptoKit and CommonCrypto |
+| Swift    | [`SwiftEncryptor`](https://github.com/CypriotUnknown/swift-encryptor) — iOS 15+ / macOS 12+ / tvOS 15+ / watchOS 8+, built on CryptoKit |
 | Go       | [`encryptor-go`](https://github.com/CypriotUnknown/encryptor-go) — `go get github.com/CypriotUnknown/encryptor-go` |
 
-All three implementations share the same P-256 curve, SHA-256 secret digest, AES-256-CBC cipher, and `"app"`/`"browser"` platform conventions, so any pair can interoperate directly.
+The Swift and TypeScript packages share the same P-256 curve, SHA-256 secret digest, AES-256-GCM cipher, and `"app"`/`"browser"` platform conventions, so they can interoperate directly. The Go package still uses AES-256-CBC, which works only with SwiftEncryptor 1.x and `@cypriot/encryptor` 0.x.
 
 ---
 

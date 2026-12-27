@@ -3,10 +3,10 @@ import { type EncryptedBodyDTO } from './models/models.encryptedRequestBodyDTO';
 import { StringUtility } from './utils/string';
 import { type SecurityKeysOutput } from './models/models.securityKeysOutput';
 import { type ComputeSecretDTO } from "./models/models.computeSecretDTO";
-import { EncryptorPlatform } from './models/models.platformType';
+import { type EncryptorPlatform } from './models/models.platformType';
 
 /**
- * A static utility class for ECDH key exchange, AES-256-CBC encryption/decryption,
+ * A static utility class for ECDH key exchange, AES-256-GCM encryption/decryption,
  * and shared-secret computation.
  *
  * Supports two platform modes:
@@ -44,7 +44,8 @@ export class Encryptor {
     private static sharedInstance: Encryptor | undefined;
     private static readonly curve = "P-256";
     private static readonly keyAlgorithm = "ECDH";
-    private static readonly encrpytionAlgorithm = 'aes-256-cbc';
+    private static readonly encryptionAlgorithm = "AES-GCM";
+    private static readonly ivLength = 12;
 
     private static readonly clientEncoding: BufferEncoding = "hex";
     private static readonly secretEncoding: BufferEncoding = "base64";
@@ -275,8 +276,17 @@ export class Encryptor {
         return OTP;
     }
 
+    private static async importSecret(secret: string, usage: "encrypt" | "decrypt"): Promise<crypto.webcrypto.CryptoKey> {
+        const key = StringUtility.stringToArrayBuffer({ string: secret, encoding: this.secretEncoding });
+        return await crypto.subtle.importKey("raw", key, this.encryptionAlgorithm, false, [usage]);
+    }
+
+    private static algorithm(iv: ArrayBuffer | Uint8Array<ArrayBuffer>, context: string): { name: string; iv: ArrayBuffer | Uint8Array<ArrayBuffer>; additionalData: Uint8Array<ArrayBuffer> } {
+        return { name: this.encryptionAlgorithm, iv, additionalData: new TextEncoder().encode(context) };
+    }
+
     /**
-     * Encrypts a string using AES-256-CBC with a random initialization vector.
+     * Encrypts a string using AES-256-GCM with a random initialization vector.
      *
      * The `secret` must be a Base64-encoded 256-bit key — typically the output of
      * {@linkcode computeSecret}.
@@ -285,6 +295,9 @@ export class Encryptor {
      * @param dto.secret - The Base64-encoded shared secret (32-byte AES key).
      * @param dto.platform - Determines the ciphertext encoding:
      *   `"app"` produces Base64, `"browser"` produces hex.
+     * @param dto.context - What the message is for (e.g. the request it belongs to).
+     *   It isn't secret and isn't sent along, but decryption fails unless the other
+     *   side passes the same text, so a message can't be reused for something else.
      * @returns An {@linkcode EncryptedBodyDTO} containing the IV and ciphertext.
      *
      * @example
@@ -293,39 +306,33 @@ export class Encryptor {
      *   content: JSON.stringify({ hello: "world" }),
      *   secret: sharedSecret,
      *   platform: "app",
+     *   context: "POST /greetings",
      * });
      * // { iv: "...", hash: "..." }
      * ```
      */
-    public static async encryptContent(dto: { content: string; secret: string; platform: EncryptorPlatform; }): Promise<EncryptedBodyDTO> {
-        const { content, secret, platform } = dto;
-        const iv = crypto.randomBytes(16).toString(this.ivEncoding);
-
-        const cipher = crypto.createCipheriv(
-            this.encrpytionAlgorithm,
-            Buffer.from(secret, this.secretEncoding),
-            Buffer.from(iv, this.ivEncoding)
-        );
-
-        const encrypted = Buffer.concat([
-            cipher.update(content),
-            cipher.final()
-        ]);
+    public static async encryptContent(dto: { content: string; secret: string; platform: EncryptorPlatform; context?: string; }): Promise<EncryptedBodyDTO> {
+        const { content, secret, platform, context = "" } = dto;
+        const iv = crypto.getRandomValues(new Uint8Array(this.ivLength));
+        const key = await this.importSecret(secret, "encrypt");
+        const encrypted = await crypto.subtle.encrypt(this.algorithm(iv, context), key, new TextEncoder().encode(content));
 
         return {
-            iv,
-            hash: encrypted.toString(platform === "app" ? "base64" : this.clientEncoding)
+            iv: StringUtility.arrayBufferToString({ buffer: iv.buffer, encoding: this.ivEncoding }),
+            hash: StringUtility.arrayBufferToString({ buffer: encrypted, encoding: platform === "app" ? "base64" : this.clientEncoding })
         };
     }
 
     /**
      * Decrypts an {@linkcode EncryptedBodyDTO} produced by {@linkcode encryptContent}.
      *
-     * The `secret` and `platform` must match the values used during encryption.
+     * The `secret`, `platform` and `context` must match the values used during encryption.
+     * Throws when they don't, or when the message was changed on the way.
      *
      * @param dto.content - The {@linkcode EncryptedBodyDTO} to decrypt.
      * @param dto.secret - The Base64-encoded shared secret (32-byte AES key).
      * @param dto.platform - Must match the platform used during encryption.
+     * @param dto.context - Must match the context used during encryption.
      * @returns The decrypted plaintext string.
      *
      * @example
@@ -334,23 +341,18 @@ export class Encryptor {
      *   content: encrypted,
      *   secret: sharedSecret,
      *   platform: "app",
+     *   context: "POST /greetings",
      * });
      * console.log(decrypted); // '{"hello":"world"}'
      * ```
      */
-    public static async decryptContent(dto: { content: EncryptedBodyDTO, secret: string; platform: EncryptorPlatform; }): Promise<string> {
-        const { content, secret, platform } = dto;
-        const decipher = crypto.createDecipheriv(
-            this.encrpytionAlgorithm,
-            Buffer.from(secret, this.secretEncoding),
-            Buffer.from(content.iv, this.ivEncoding)
-        );
+    public static async decryptContent(dto: { content: EncryptedBodyDTO, secret: string; platform: EncryptorPlatform; context?: string; }): Promise<string> {
+        const { content, secret, platform, context = "" } = dto;
+        const iv = StringUtility.stringToArrayBuffer({ string: content.iv, encoding: this.ivEncoding });
+        if (iv.byteLength !== this.ivLength) throw new Error("Invalid initialization vector");
 
-        const decrypted = Buffer.concat([
-            decipher.update(Buffer.from(content.hash, platform === "app" ? "base64" : this.clientEncoding)),
-            decipher.final()
-        ]);
-
-        return decrypted.toString();
+        const encrypted = StringUtility.stringToArrayBuffer({ string: content.hash, encoding: platform === "app" ? "base64" : this.clientEncoding });
+        const key = await this.importSecret(secret, "decrypt");
+        return new TextDecoder().decode(await crypto.subtle.decrypt(this.algorithm(iv, context), key, encrypted));
     }
 }

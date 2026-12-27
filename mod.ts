@@ -1,10 +1,10 @@
 /**
  * @module
  *
- * `@cypriot/encryptor` — ECDH key exchange and AES-256-CBC encryption for Node.js, Bun, and browsers.
+ * `@cypriot/encryptor` — ECDH key exchange and AES-256-GCM encryption for Node.js, Bun, and browsers.
  *
  * Provides the {@linkcode Encryptor} class and its supporting types for performing
- * end-to-end encrypted communication between two parties using P-256 ECDH and AES-256-CBC.
+ * end-to-end encrypted communication between two parties using P-256 ECDH and AES-256-GCM.
  *
  * @example
  * ```ts
